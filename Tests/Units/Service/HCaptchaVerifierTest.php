@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Http\Mock\Client;
 use Psr\Http\Message\RequestFactoryInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Http\Message\StreamInterface;
 use Psr\Log\LoggerInterface;
 use Nyholm\Psr7\Factory\Psr17Factory;
 
@@ -95,6 +96,35 @@ class HCaptchaVerifierTest extends TestCase
 
         $captchaValue = new HCaptchaResponse("response", "remoteip", "sitekey");
         $verification = $this->hCaptchaVerifier->verify($captchaValue);
+    }
+
+    public function test_The_verifier_accepts_a_valid_response_without_a_known_size(): void
+    {
+        $this->addResponseWithoutKnownSize('{ "success": true }');
+
+        $captchaValue = new HCaptchaResponse("response", "remoteip", "sitekey");
+        $this->assertTrue($this->hCaptchaVerifier->verify($captchaValue));
+    }
+
+    public function test_The_verifier_rejects_an_oversized_response_without_a_known_size(): void
+    {
+        $this->addResponseWithoutKnownSize('{ "success": true }' . str_repeat(' ', 10 * 1024 * 1024));
+
+        $this->expectException(BadAnswerFromHCaptchaException::class);
+        $this->expectExceptionMessage("Unexpectedly large answer");
+
+        $captchaValue = new HCaptchaResponse("response", "remoteip", "sitekey");
+        $this->hCaptchaVerifier->verify($captchaValue);
+    }
+
+    private function addResponseWithoutKnownSize(string $content): void
+    {
+        $stream = $this->psr17factory->createStream($content);
+        $body = $this->createStub(StreamInterface::class);
+        $body->method('getSize')->willReturn(null);
+        $body->method('eof')->willReturnCallback($stream->eof(...));
+        $body->method('read')->willReturnCallback($stream->read(...));
+        $this->client->addResponse($this->psr17factory->createResponse(200)->withBody($body));
     }
 
     public function test_The_verifier_throws_if_the_answer_body_is_not_JSON()

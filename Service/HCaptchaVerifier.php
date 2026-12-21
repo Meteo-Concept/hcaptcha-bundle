@@ -114,12 +114,33 @@ class HCaptchaVerifier
         }
 
         $body = $response->getBody();
-        $size = $body->getSize();
-        if (null === $size || $size > 10 * 1024 * 1024) { // the answer is supposed to be a simple JSON object
+        $maxSize = 10 * 1024 * 1024; // the answer is supposed to be a simple JSON object
+        if (($body->getSize() ?? 0) > $maxSize) {
             throw new BadAnswerFromHCaptchaException("Unexpectedly large answer from hCaptcha endpoint");
         }
 
-        $content = $body->__toString();
+        $content = '';
+        try {
+            if ($body->isSeekable()) {
+                $body->rewind();
+            }
+
+            // Some PSR-7 streams cannot report a size before the response is read.
+            while (strlen($content) <= $maxSize
+                && '' !== ($chunk = $body->read(min(8192, $maxSize + 1 - strlen($content))))) {
+                $content .= $chunk;
+            }
+        } catch (\RuntimeException $e) {
+            throw new BadAnswerFromHCaptchaException("Unable to read the hCaptcha response", 0, $e);
+        }
+
+        if (strlen($content) > $maxSize) {
+            throw new BadAnswerFromHCaptchaException("Unexpectedly large answer from hCaptcha endpoint");
+        }
+        if (!$body->eof()) {
+            throw new BadAnswerFromHCaptchaException("Unable to read the full hCaptcha response");
+        }
+
         $json = json_decode($content, TRUE);
         if (null === $json || !isset($json['success'])) {
             // Catch answers out of the specification
